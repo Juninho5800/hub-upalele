@@ -3,6 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { AppShell } from "@/components/app-shell";
+import { FinalizePendingButton } from "./finalize-pending-button";
 
 export const dynamic = "force-dynamic";
 
@@ -149,6 +150,9 @@ export default async function OccurrencesPage() {
     .order("created_at", { ascending: false });
 
   const items = (occurrences ?? []) as Occurrence[];
+  const pendingItems = items.filter((item) =>
+    ["pending", "under_review"].includes(item.status)
+  );
 
   const pendingCount = items.filter(
     (item) => item.status === "pending"
@@ -198,7 +202,7 @@ export default async function OccurrencesPage() {
                 fontWeight: 800,
               }}
             >
-              {items.length} registros
+              {pendingItems.length} em aberto
             </span>
           </div>
 
@@ -262,7 +266,9 @@ export default async function OccurrencesPage() {
               </p>
             </div>
 
-            <Link
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+              <FinalizePendingButton count={pendingCount} />
+              <Link
               href="/votacoes"
               className="button"
               style={{
@@ -273,16 +279,17 @@ export default async function OccurrencesPage() {
                 padding: "11px 16px",
                 borderRadius: 10,
               }}
-            >
-              Central de votações →
-            </Link>
+              >
+                Central de votações →
+              </Link>
+            </div>
           </div>
 
           {error ? (
             <p role="alert" style={{ color: "#fca5a5" }}>
               Não foi possível carregar as ocorrências: {error.message}
             </p>
-          ) : items.length === 0 ? (
+          ) : pendingItems.length === 0 ? (
             <div
               style={{
                 textAlign: "center",
@@ -293,7 +300,7 @@ export default async function OccurrencesPage() {
             >
               <div style={{ fontSize: 32, marginBottom: 12 }}>◎</div>
               <h3 style={{ margin: "0 0 8px" }}>
-                Nenhuma ocorrência detectada
+                Nenhuma ocorrência pendente
               </h3>
               <p
                 style={{
@@ -302,13 +309,12 @@ export default async function OccurrencesPage() {
                   margin: "0 auto",
                 }}
               >
-                Quando o sistema registrar uma infração de guerra, ela
-                aparecerá aqui para análise da liderança.
+                Não há ocorrências aguardando análise ou decisão. As ocorrências finalizadas permanecem preservadas no histórico.
               </p>
             </div>
           ) : (
             <div style={{ display: "grid", gap: 14 }}>
-              {items.map((item) => (
+              {pendingItems.map((item) => (
                 <article
                   key={item.id}
                   style={{

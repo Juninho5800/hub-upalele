@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import {
   calculateMonthlySelection,
@@ -8,7 +8,7 @@ import {
 
 export const dynamic = "force-dynamic";
 
-// Tag oficial do clã UPALELE, sem o caractere "#".
+// Tag oficial do clÃ£ UPALELE, sem o caractere "#".
 const OFFICIAL_CLAN_TAG = "PLV2VQQP";
 
 type WarMember = {
@@ -71,7 +71,7 @@ export async function GET(request: Request) {
 
     if (authError || !user) {
       return NextResponse.json(
-        { error: "Você precisa estar autenticado." },
+        { error: "VocÃª precisa estar autenticado." },
         { status: 401 }
       );
     }
@@ -85,14 +85,14 @@ export async function GET(request: Request) {
     if (profileError) {
       console.error("Erro ao validar perfil CWL:", profileError);
       return NextResponse.json(
-        { error: "Não foi possível validar seu perfil." },
+        { error: "NÃ£o foi possÃ­vel validar seu perfil." },
         { status: 500 }
       );
     }
 
     if (profile?.is_active !== true || !profile.role) {
       return NextResponse.json(
-        { error: "Sem permissão." },
+        { error: "Sem permissÃ£o." },
         { status: 403 }
       );
     }
@@ -105,7 +105,7 @@ export async function GET(request: Request) {
       !/^\d{4}-(0[1-9]|1[0-2])$/.test(referenceMonth)
     ) {
       return NextResponse.json(
-        { error: "Informe o mês no formato YYYY-MM." },
+        { error: "Informe o mÃªs no formato YYYY-MM." },
         { status: 400 }
       );
     }
@@ -123,9 +123,9 @@ export async function GET(request: Request) {
       .order("war_end", { ascending: true });
 
     if (warsError) {
-      console.error("Erro ao consultar guerras da seleção CWL:", warsError);
+      console.error("Erro ao consultar guerras da seleÃ§Ã£o CWL:", warsError);
       return NextResponse.json(
-        { error: "Não foi possível consultar as guerras." },
+        { error: "NÃ£o foi possÃ­vel consultar as guerras." },
         { status: 500 }
       );
     }
@@ -133,7 +133,7 @@ export async function GET(request: Request) {
     if (!wars?.length) {
       return NextResponse.json(
         {
-          error: "Nenhuma guerra normal encerrada foi encontrada neste mês.",
+          error: "Nenhuma guerra normal encerrada foi encontrada neste mÃªs.",
           referenceMonth,
         },
         { status: 404 }
@@ -152,24 +152,34 @@ export async function GET(request: Request) {
     for (const war of wars) {
       const payload = war.raw_payload as WarPayload | null;
 
-      if (payload?.state !== "warEnded") {
-        incompleteWars.push({
-          warId: war.id,
-          warEnd: war.war_end,
-          reason: "Payload não confirma o encerramento da guerra.",
-        });
-        continue;
-      }
+      const databaseConfirmsEnd =
+        war.status === "ended" &&
+        Boolean(war.war_end) &&
+        Number.isFinite(Date.parse(war.war_end)) &&
+        Date.parse(war.war_end) <= Date.now();
+
+
+if (!payload || !databaseConfirmsEnd) {
+  incompleteWars.push({
+    warId: war.id,
+    warEnd: war.war_end,
+    reason: !payload
+      ? "Payload da guerra ausente."
+      : "O banco nÃ£o confirma o encerramento da guerra.",
+  });
+  continue;
+}
+
 
       if (
         !payload.clan?.tag ||
         normalizeTag(payload.clan.tag) !== OFFICIAL_CLAN_TAG
       ) {
-        // Não mistura confrontos de outros clãs na seleção mensal do UPALELE.
+        // NÃ£o mistura confrontos de outros clÃ£s na seleÃ§Ã£o mensal do UPALELE.
         incompleteWars.push({
           warId: war.id,
           warEnd: war.war_end,
-          reason: "A guerra não pertence ao clã UPALELE ou não possui tag válida.",
+          reason: "A guerra nÃ£o pertence ao clÃ£ UPALELE ou nÃ£o possui tag vÃ¡lida.",
         });
         continue;
       }
@@ -186,7 +196,7 @@ export async function GET(request: Request) {
           warId: war.id,
           warEnd: war.war_end,
           reason:
-            "Dados dos dois clãs ausentes no payload; não é possível calcular ataque e defesa.",
+            "Dados dos dois clÃ£s ausentes no payload; nÃ£o Ã© possÃ­vel calcular ataque e defesa.",
         });
         continue;
       }
@@ -275,7 +285,7 @@ export async function GET(request: Request) {
           warId: war.id,
           warEnd: war.war_end,
           reason:
-            "O payload contém ataques próprios inválidos ou duplicados.",
+            "O payload contÃ©m ataques prÃ³prios invÃ¡lidos ou duplicados.",
         });
         continue;
       }
@@ -292,7 +302,7 @@ export async function GET(request: Request) {
         incompleteWars.push({
           warId: war.id,
           warEnd: war.war_end,
-          reason: "Não foi possível consultar os ataques salvos.",
+          reason: "NÃ£o foi possÃ­vel consultar os ataques salvos.",
         });
         continue;
       }
@@ -375,12 +385,12 @@ export async function GET(request: Request) {
           warId: war.id,
           warEnd: war.war_end,
           reason:
-            "Faltam CV, posição no mapa ou resultados válidos para calcular a pontuação de ataque.",
+            "Faltam CV, posiÃ§Ã£o no mapa ou resultados vÃ¡lidos para calcular a pontuaÃ§Ã£o de ataque.",
         });
         continue;
       }
 
-      // Ataques do adversário contra membros do UPALELE geram pontos defensivos.
+      // Ataques do adversÃ¡rio contra membros do UPALELE geram pontos defensivos.
       for (const opponentMember of opponentMembers) {
         for (const attack of opponentMember.attacks ?? []) {
           if (
@@ -415,7 +425,7 @@ export async function GET(request: Request) {
         incompleteWars.push({
           warId: war.id,
           warEnd: war.war_end,
-          reason: "Existe ataque recebido com dados inválidos no payload.",
+          reason: "Existe ataque recebido com dados invÃ¡lidos no payload.",
         });
       }
     }
@@ -427,7 +437,7 @@ export async function GET(request: Request) {
           blocked: true,
           referenceMonth,
           message:
-            "A seleção definitiva foi bloqueada porque existem guerras com dados incompletos ou que não correspondem ao clã UPALELE.",
+            "A seleÃ§Ã£o definitiva foi bloqueada porque existem guerras com dados incompletos ou que nÃ£o correspondem ao clÃ£ UPALELE.",
           incompleteWars,
         },
         { status: 409 }
@@ -450,10 +460,10 @@ export async function GET(request: Request) {
       selection,
     });
   } catch (error) {
-    console.error("Erro ao calcular seleção mensal CWL:", error);
+    console.error("Erro ao calcular seleÃ§Ã£o mensal CWL:", error);
 
     return NextResponse.json(
-      { error: "Erro inesperado ao calcular a seleção mensal CWL." },
+      { error: "Erro inesperado ao calcular a seleÃ§Ã£o mensal CWL." },
       { status: 500 }
     );
   }

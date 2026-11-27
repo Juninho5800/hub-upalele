@@ -35,6 +35,7 @@ type Vote = {
   created_by: string;
   deadline: string;
   tie_break_option_id: string | null;
+  tie_break_custom_label: string | null;
   decided_at: string | null;
   created_at: string;
 };
@@ -82,6 +83,7 @@ export function VotingContent({
   const [punishmentReason, setPunishmentReason] = useState("");
   const [punishmentDays, setPunishmentDays] = useState("7");
   const [customPunishment, setCustomPunishment] = useState("");
+  const [customTieBreak, setCustomTieBreak] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -304,33 +306,46 @@ export function VotingContent({
   }
 
   async function closeVote(vote: FullVote) {
+    if (role !== "leader") return;
+
     setBusy(true);
     setError("");
     setNotice("");
 
-    const max = maxVotes(vote);
+    const expired = new Date(vote.deadline) <= new Date();
+    const allCoLeadersVoted =
+      coLeaders.length > 0 &&
+      coLeaders.every((p) =>
+        vote.ballots.some((b) => b.voter_id === p.id)
+      );
 
+    if (!allCoLeadersVoted && !expired) {
+      setError("A votação só pode ser concluída quando todos os colíderes votarem ou quando o prazo terminar.");
+      setBusy(false);
+      return;
+    }
+
+    const max = maxVotes(vote);
     const winners = vote.options.filter(
       (o) => count(vote, o.id) === max && max > 0
     );
+    const tied = winners.length > 1;
+    const noVotes = max === 0;
 
-    const chosenId =
-      vote.tie_break_option_id ||
-      (winners.length === 1 ? winners[0].id : null);
-
-    if (vote.category === "Punição" && !chosenId) {
+    if ((tied || noVotes) && !vote.tie_break_option_id && !vote.tie_break_custom_label?.trim()) {
       setError(
-        "A votação de punição está empatada ou sem votos. Registre o desempate do líder antes de encerrar."
+        noVotes
+          ? "Nenhum colíder votou. O líder precisa definir a punição ou escolher não aplicar punição."
+          : "A votação está empatada. O líder precisa registrar o desempate antes de concluir."
       );
       setBusy(false);
       return;
     }
 
-    const winningOption = vote.options.find(
-      (o) => o.id === chosenId
-    );
-
+    const chosenId = vote.tie_break_option_id || (winners.length === 1 ? winners[0].id : null);
+    const winningOption = vote.options.find((o) => o.id === chosenId);
     const winningLabel =
+      vote.tie_break_custom_label?.trim() ||
       winningOption?.label ||
       vote.punishment_label ||
       "Punição definida pela liderança";
@@ -339,205 +354,171 @@ export function VotingContent({
       winningLabel.trim().toLocaleLowerCase("pt-BR") ===
       "não aplicar punição";
 
-    const { error: updateError } = await supabase
-      .from("leadership_votes")
-      .update({
-        status: "closed",
-        decided_at: new Date().toISOString(),
-      })
-      .eq("id", vote.id)
-      .eq("status", "open");
+    if (noPunishment) {
+      if (vote.occurrence_id) {
+        const { error: occurrenceError } = await supabase
+          .from("war_occurrences")
+          .update({
+            status: "dismissed",
+            resolution: "Decisão final do líder: não aplicar punição.",
+            resolved_by: userId,
+            resolved_at: new Date().toISOString(),
+          })
+          .eq("id", vote.occurrence_id);
 
-    if (updateError) {
-      setError(updateError.message);
-      setBusy(false);
-      return;
-    }
-
-    if (vote.category === "Punição" && chosenId) {
-      if (noPunishment) {
-        if (vote.occurrence_id) {
-          const { error: occurrenceError } = await supabase
-            .from("war_occurrences")
-            .update({
-              status: "dismissed",
-              resolution: "Votação concluída: liderança decidiu não aplicar punição.",
-              resolved_by: userId,
-              resolved_at: new Date().toISOString(),
-            })
-            .eq("id", vote.occurrence_id);
-
-          if (occurrenceError) {
-            setError(
-              `Votação encerrada sem punição, mas não foi possível atualizar a ocorrência: ${occurrenceError.message}`
-            );
-            setBusy(false);
-            await load();
-            return;
-          }
+        if (occurrenceError) {
+          setError(`Não foi possível atualizar a ocorrência: ${occurrenceError.message}`);
+          setBusy(false);
+          await load();
+          return;
         }
+      }
 
-        setNotice(
-          "Votação encerrada. A liderança decidiu não aplicar punição. Nenhum registro de punição foi criado."
-        );
-      } else {
-        const warsMatch = winningLabel.match(
-          /(\d+)\s*(?:guerra|guerras)\b/i
-        );
-
-        const daysMatch = winningLabel.match(/(\d+)\s*dias?\b/i);
-
-        const durationWars = warsMatch
-          ? Number(warsMatch[1])
+      setNotice("Decisão registrada. A liderança decidiu não aplicar punição.");
+    } else {
+      const warsMatch = winningLabel.match(/(\d+)\s*(?:guerra|guerras)\b/i);
+      const daysMatch = winningLabel.match(/(\d+)\s*dias?\b/i);
+      const durationWars = warsMatch ? Number(warsMatch[1]) : null;
+      const appliedOn = new Date();
+      const durationDays = warsMatch
+        ? Number(warsMatch[1]) * 2
+        : daysMatch
+          ? Number(daysMatch[1])
           : null;
+      const returnDate = durationDays !== null
+        ? new Date(appliedOn.getFullYear(), appliedOn.getMonth(), appliedOn.getDate() + durationDays)
+        : null;
+      const formatLocalDate = (date: Date) => {
+        const year = date.getFullYear();
+        const month = String(date.getMonth() + 1).padStart(2, "0");
+        const day = String(date.getDate()).padStart(2, "0");
+        return `${year}-${month}-${day}`;
+      };
 
-        const appliedOn = new Date();
+      const { data: existing, error: existingError } = await supabase
+        .from("punishments")
+        .select("id")
+        .eq("source_vote_id", vote.id)
+        .maybeSingle();
 
-        // Cada guerra de gancho equivale a dois dias corridos.
-        // Punições expressas em dias mantêm a duração informada.
-        const durationDays = warsMatch
-          ? Number(warsMatch[1]) * 2
-          : daysMatch
-            ? Number(daysMatch[1])
-            : null;
+      if (existingError) {
+        setError(existingError.message);
+        setBusy(false);
+        await load();
+        return;
+      }
 
-        // Usa a data local para evitar deslocamentos causados pelo fuso horário.
-        const returnDate =
-          durationDays !== null
-            ? new Date(
-                appliedOn.getFullYear(),
-                appliedOn.getMonth(),
-                appliedOn.getDate() + durationDays
-              )
-            : null;
+      if (!existing) {
+        const isKick = /kick|expuls[aã]o definitiva/i.test(winningLabel);
+        const { data: punishment, error: punishmentError } = await supabase
+          .from("punishments")
+          .insert({
+            member_name: vote.punishment_member_name,
+            player_tag: vote.punishment_player_tag,
+            applied_on: formatLocalDate(appliedOn),
+            punishment_label: winningLabel,
+            duration_wars: durationWars,
+            applied_at: appliedOn.toISOString(),
+            return_date: returnDate ? formatLocalDate(returnDate) : null,
+            reason: vote.punishment_reason,
+            status: isKick ? "served" : "active",
+            source_note: `${isKick ? "Decisão de kick registrada" : "Decisão aprovada"} pela votação ${vote.id}; revisar execução no clã.`,
+            source_vote_id: vote.id,
+            created_by: userId,
+          })
+          .select("id")
+          .single();
 
-        const formatLocalDate = (date: Date) => {
-          const year = date.getFullYear();
-          const month = String(date.getMonth() + 1).padStart(2, "0");
-          const day = String(date.getDate()).padStart(2, "0");
-
-          return `${year}-${month}-${day}`;
-        };
-
-        const { data: existing, error: existingError } =
-          await supabase
-            .from("punishments")
-            .select("id")
-            .eq("source_vote_id", vote.id)
-            .maybeSingle();
-
-        if (existingError) {
-          setError(existingError.message);
+        if (punishmentError) {
+          setError(`Não foi possível criar a punição: ${punishmentError.message}`);
           setBusy(false);
           await load();
           return;
         }
 
-        let punishmentId = existing?.id ?? null;
-
-        if (!existing) {
-          const isKick = /kick|expuls[aã]o definitiva/i.test(
-            winningLabel
-          );
-
-          const { data: punishment, error: punishmentError } =
-            await supabase
-              .from("punishments")
-              .insert({
-                member_name: vote.punishment_member_name,
-                player_tag: vote.punishment_player_tag,
-                applied_on: formatLocalDate(appliedOn),
-                punishment_label: winningLabel,
-                duration_wars: durationWars,
-                applied_at: appliedOn.toISOString(),
-                return_date: returnDate
-                  ? formatLocalDate(returnDate)
-                  : null,
-                reason: vote.punishment_reason,
-                status: isKick ? "served" : "active",
-                source_note: `${
-                  isKick
-                    ? "Decisão de kick registrada"
-                    : "Decisão aprovada"
-                } pela votação ${vote.id}; revisar execução no clã.`,
-                source_vote_id: vote.id,
-                created_by: userId,
-              })
-              .select("id")
-              .single();
-
-          if (punishmentError) {
-            setError(
-              `Votação encerrada, mas a punição não foi criada automaticamente: ${punishmentError.message}. A liderança deve regularizar este registro.`
-            );
-
-            setBusy(false);
-            await load();
-            return;
-          }
-
-          punishmentId = punishment?.id ?? null;
-
-          if (punishmentId) {
-            await supabase.from("punishment_audit").insert({
-              punishment_id: punishmentId,
-              action: "created",
-              new_data: {
-                source_vote_id: vote.id,
-                member_name: vote.punishment_member_name,
-                punishment_label: winningLabel,
-                duration_wars: durationWars,
-                applied_at: appliedOn.toISOString(),
-                return_date: returnDate
-                  ? formatLocalDate(returnDate)
-                  : null,
-                reason: vote.punishment_reason,
-              },
-              note: "Punição vencedora registrada automaticamente após votação da liderança.",
-              changed_by: userId,
-            });
-          }
+        if (punishment?.id) {
+          await supabase.from("punishment_audit").insert({
+            punishment_id: punishment.id,
+            action: "created",
+            new_data: {
+              source_vote_id: vote.id,
+              member_name: vote.punishment_member_name,
+              punishment_label: winningLabel,
+              duration_wars: durationWars,
+              applied_at: appliedOn.toISOString(),
+              return_date: returnDate ? formatLocalDate(returnDate) : null,
+              reason: vote.punishment_reason,
+            },
+            note: "Punição vencedora registrada automaticamente após decisão da liderança.",
+            changed_by: userId,
+          });
         }
-
-        if (vote.occurrence_id) {
-          const { error: occurrenceError } = await supabase
-            .from("war_occurrences")
-            .update({
-              status: "resolved",
-              resolution: `Votação concluída: punição aprovada pela liderança — ${winningLabel}.`,
-              resolved_by: userId,
-              resolved_at: new Date().toISOString(),
-            })
-            .eq("id", vote.occurrence_id);
-
-          if (occurrenceError) {
-            setError(
-              `Punição registrada, mas não foi possível atualizar a ocorrência: ${occurrenceError.message}`
-            );
-            setBusy(false);
-            await load();
-            return;
-          }
-        }
-
-        setNotice(
-          existing
-            ? "Votação encerrada. A punição vinculada já existia; nenhum duplicado foi criado."
-            : /kick|expuls[aã]o definitiva/i.test(winningLabel)
-              ? "Votação encerrada. A decisão de kick foi registrada no histórico; a remoção do jogador precisa ser executada pela liderança no Clash of Clans."
-              : "Votação encerrada e punição vencedora registrada nos ganchos ativos."
-        );
       }
-    } else {
-      setNotice("Votação encerrada.");
+
+      if (vote.occurrence_id) {
+        const { error: occurrenceError } = await supabase
+          .from("war_occurrences")
+          .update({
+            status: "resolved",
+            resolution: `Decisão final da liderança: punição aplicada — ${winningLabel}.`,
+            resolved_by: userId,
+            resolved_at: new Date().toISOString(),
+          })
+          .eq("id", vote.occurrence_id);
+
+        if (occurrenceError) {
+          setError(`Punição registrada, mas não foi possível atualizar a ocorrência: ${occurrenceError.message}`);
+          setBusy(false);
+          await load();
+          return;
+        }
+      }
+
+      setNotice(
+        existing
+          ? "Decisão concluída. A punição vinculada já existia; nenhum duplicado foi criado."
+          : /kick|expuls[aã]o definitiva/i.test(winningLabel)
+            ? "Decisão concluída. O kick foi registrado; a remoção precisa ser executada no Clash of Clans."
+            : "Decisão concluída e punição registrada nos ganchos ativos."
+      );
+    }
+
+    // Encerrar somente depois de concluir a punição e atualizar a ocorrência.
+    const { error: closeError } = await supabase
+      .from("leadership_votes")
+      .update({ status: "closed", decided_at: new Date().toISOString() })
+      .eq("id", vote.id)
+      .eq("status", "open");
+
+    if (closeError) {
+      setError(`A decisão foi aplicada, mas a votação não pôde ser encerrada: ${closeError.message}. Tente atualizar a página; a proteção contra punição duplicada permanece ativa.`);
     }
 
     setBusy(false);
     await load();
   }
 
-  async function tieBreak(vote: FullVote, optionId: string) {
+  async function tieBreak(
+    vote: FullVote,
+    optionId: string | null,
+    customLabel?: string
+  ) {
     if (role !== "leader") return;
+
+    const expired = new Date(vote.deadline) <= new Date();
+    const allCoLeadersVoted =
+      coLeaders.length > 0 &&
+      coLeaders.every((p) => vote.ballots.some((b) => b.voter_id === p.id));
+
+    if (!allCoLeadersVoted && !expired) {
+      setError("O líder só pode decidir depois que todos os colíderes votarem ou o prazo terminar.");
+      return;
+    }
+
+    if (!optionId && !customLabel?.trim()) {
+      setError("Informe a punição personalizada.");
+      return;
+    }
 
     setBusy(true);
     setError("");
@@ -545,16 +526,18 @@ export function VotingContent({
 
     const { error: updateError } = await supabase
       .from("leadership_votes")
-      .update({ tie_break_option_id: optionId })
+      .update({
+        tie_break_option_id: optionId,
+        tie_break_custom_label: customLabel?.trim() || null,
+      })
       .eq("id", vote.id)
       .eq("status", "open");
 
     if (updateError) {
       setError(updateError.message);
     } else {
-      setNotice(
-        "Desempate registrado. Confira o resultado e encerre a votação para aplicar a decisão."
-      );
+      setCustomTieBreak("");
+      setNotice("Decisão do líder registrada. Agora encerre a votação para aplicar a decisão.");
     }
 
     setBusy(false);
@@ -569,8 +552,8 @@ export function VotingContent({
   }
 
   async function archiveVote(vote: FullVote) {
-    if (!isClosed(vote)) {
-      setError("Somente votações encerradas podem ser arquivadas.");
+    if (vote.status === "open") {
+      setError("A votação ainda precisa ser concluída pelo líder antes de ser arquivada.");
       return;
     }
 
@@ -603,7 +586,7 @@ export function VotingContent({
   }
 
   async function archiveAllClosed() {
-    const closedVotes = votes.filter(isClosed);
+    const closedVotes = votes.filter((vote) => vote.status !== "open");
 
     if (closedVotes.length === 0) {
       setNotice("Não há votações encerradas para arquivar.");
@@ -653,29 +636,34 @@ export function VotingContent({
     profiles.find((p) => p.id === id)?.in_game_name ||
     "Membro da liderança";
 
+  const coLeaders = profiles.filter((p) => p.role === "co_leader");
+  const leadersCount = coLeaders.length;
+
+  const eligibleBallots = (vote: FullVote) =>
+    vote.ballots.filter((ballot) =>
+      coLeaders.some((profile) => profile.id === ballot.voter_id)
+    );
+
   const count = (vote: FullVote, optionId: string) =>
-    vote.ballots.filter((b) => b.option_id === optionId).length;
+    eligibleBallots(vote).filter((b) => b.option_id === optionId).length;
 
   const maxVotes = (vote: FullVote) =>
     Math.max(0, ...vote.options.map((o) => count(vote, o.id)));
-
-  const leaders = profiles.filter((p) =>
-    ["leader", "co_leader"].includes(p.role)
-  );
-
-  const leadersCount = leaders.length;
 
   const openCount = votes.filter(
     (v) => v.status === "open" && !isClosed(v)
   ).length;
 
-  const closedCount = votes.filter(isClosed).length;
+  const closedCount = votes.filter((vote) => vote.status !== "open").length;
 
-  const pendingCount = votes.filter(
-    (v) =>
-      !isClosed(v) &&
-      !v.ballots.some((b) => b.voter_id === userId)
-  ).length;
+  const pendingCount =
+    role === "co_leader"
+      ? votes.filter(
+          (v) =>
+            !isClosed(v) &&
+            !v.ballots.some((b) => b.voter_id === userId)
+        ).length
+      : 0;
 
   return (
     <>
@@ -683,12 +671,10 @@ export function VotingContent({
         <span className="badge gold">👑 ACESSO RESTRITO</span>
         <h2>Votações da liderança</h2>
         <p>
-          Crie votações de punição, registre um voto por pessoa e
-          acompanhe o resultado. O prazo padrão é de 24 horas.
+          Crie votações de punição e acompanhe os votos dos colíderes. O líder toma a decisão final em caso de empate ou ausência de votos.
         </p>
         <p className="muted">
-          Somente perfis ativos de líder e colíder podem consultar e
-          votar. O voto de desempate é exclusivo do líder.
+          Colíderes ativos registram um voto cada. O líder não vota: decide em caso de empate ou quando não houver votos, após todos votarem ou o prazo terminar.
         </p>
       </section>
 
@@ -840,10 +826,7 @@ export function VotingContent({
                 />
 
                 <p className="muted">
-                  Se mantiver a opção “Outra punição” na lista abaixo,
-                  preencha este campo. O texto informado substituirá
-                  essa opção. A liderança também poderá escolher
-                  “Não aplicar punição”.
+                  Se mantiver “Outra punição” na lista, preencha este campo. O texto substituirá essa opção na votação. Em empate ou ausência de votos, o líder também poderá definir uma decisão personalizada.
                 </p>
               </div>
             )}
@@ -925,15 +908,19 @@ export function VotingContent({
               const max = maxVotes(vote);
 
               const allVoted =
-                leaders.length > 0 &&
-                leaders.every((p) =>
+                coLeaders.length > 0 &&
+                coLeaders.every((p) =>
                   vote.ballots.some((b) => b.voter_id === p.id)
                 );
+              const decisionReady = allVoted || expired;
+              const noVotes = max === 0;
 
               const tied =
                 vote.options.filter(
                   (o) => count(vote, o.id) === max && max > 0
                 ).length > 1;
+              const needsLeaderDecision = tied || noVotes;
+              const eligibleVoteCount = eligibleBallots(vote).length;
 
               return (
                 <article
@@ -954,9 +941,11 @@ export function VotingContent({
                       >
                         {open
                           ? "Aberta"
-                          : vote.status === "cancelled"
-                            ? "Cancelada"
-                            : "Encerrada"}
+                          : vote.status === "open"
+                            ? "Prazo encerrado · aguardando líder"
+                            : vote.status === "cancelled"
+                              ? "Cancelada"
+                              : "Encerrada"}
                       </span>
 
                       <h3 style={{ margin: "9px 0 4px" }}>
@@ -968,7 +957,7 @@ export function VotingContent({
                       className="muted"
                       style={{ textAlign: "right" }}
                     >
-                      {vote.ballots.length} voto(s)
+                      {eligibleVoteCount} voto(s)
                       <br />
                       {open
                         ? `Prazo: ${new Date(
@@ -996,10 +985,8 @@ export function VotingContent({
                     {vote.options.map((option) => {
                       const n = count(vote, option.id);
 
-                      const percent = vote.ballots.length
-                        ? Math.round(
-                            (n / vote.ballots.length) * 100
-                          )
+                      const percent = eligibleVoteCount
+                        ? Math.round((n / eligibleVoteCount) * 100)
                         : 0;
 
                       const isLeaderTieBreak =
@@ -1051,7 +1038,7 @@ export function VotingContent({
                             />
                           </div>
 
-                          {open && !myBallot && (
+                          {open && role === "co_leader" && !myBallot && (
                             <button
                               className="btn"
                               disabled={busy}
@@ -1078,67 +1065,79 @@ export function VotingContent({
                     style={{ marginTop: 10 }}
                   >
                     Criada por {profileName(vote.created_by)} ·{" "}
-                    {vote.ballots.length} de {leaders.length} votos
+                    {eligibleVoteCount} de {coLeaders.length} votos
                     da liderança
                   </div>
 
-                  {myBallot && open && (
+                  {myBallot && open && role === "co_leader" && (
                     <p className="success">
-                      Seu voto já foi registrado e não pode ser
-                      alterado.
+                      Seu voto já foi registrado e não pode ser alterado.
                     </p>
                   )}
 
-                  {open &&
-                    (role === "leader" ||
-                      vote.created_by === userId) && (
-                      <div
-                        className="inline-form"
-                        style={{ marginTop: 12 }}
-                      >
-                        {role === "leader" && tied && (
-                          <>
-                            <span
-                              className="muted"
-                              style={{ alignSelf: "center" }}
+                  {vote.status === "open" && role === "leader" && decisionReady && (
+                    <div className="inline-form" style={{ marginTop: 12 }}>
+                      {needsLeaderDecision && (
+                        <>
+                          <span className="muted" style={{ alignSelf: "center" }}>
+                            {noVotes ? "Nenhum voto registrado: decisão do líder" : "Empate: decisão do líder"}
+                          </span>
+
+                          {vote.options
+                            .filter((o) => noVotes || count(vote, o.id) === max)
+                            .map((o) => (
+                              <button
+                                key={o.id}
+                                className="btn"
+                                disabled={busy}
+                                onClick={() => void tieBreak(vote, o.id)}
+                              >
+                                {noVotes ? `Escolher: ${o.label}` : `Desempatar: ${o.label}`}
+                              </button>
+                            ))}
+
+                          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", width: "100%" }}>
+                            <input
+                              className="field"
+                              value={customTieBreak}
+                              onChange={(e) => setCustomTieBreak(e.target.value)}
+                              placeholder="Outra decisão (ex.: gancho de 10 guerras)"
+                              maxLength={160}
+                              style={{ flex: "1 1 260px" }}
+                            />
+                            <button
+                              className="btn"
+                              disabled={busy || !customTieBreak.trim()}
+                              onClick={() => void tieBreak(vote, null, customTieBreak)}
                             >
-                              Empate: líder decide
-                            </span>
+                              Definir punição personalizada
+                            </button>
+                          </div>
 
-                            {vote.options
-                              .filter(
-                                (o) => count(vote, o.id) === max
-                              )
-                              .map((o) => (
-                                <button
-                                  key={o.id}
-                                  className="btn"
-                                  disabled={busy}
-                                  onClick={() =>
-                                    void tieBreak(vote, o.id)
-                                  }
-                                >
-                                  Desempatar: {o.label}
-                                </button>
-                              ))}
-                          </>
-                        )}
+                          {vote.tie_break_custom_label && (
+                            <p className="success" style={{ width: "100%" }}>
+                              Decisão personalizada registrada: {vote.tie_break_custom_label}
+                            </p>
+                          )}
+                          {vote.tie_break_option_id && (
+                            <p className="success" style={{ width: "100%" }}>
+                              Opção escolhida pelo líder: {vote.options.find((o) => o.id === vote.tie_break_option_id)?.label}
+                            </p>
+                          )}
+                        </>
+                      )}
 
-                        {(role === "leader" ||
-                          allVoted ||
-                          expired) && (
-                          <button
-                            className="btn"
-                            disabled={busy}
-                            onClick={() => void closeVote(vote)}
-                          >
-                            Encerrar votação
-                          </button>
-                        )}
-                      </div>
-                    )}
+                      <button
+                        className="btn primary"
+                        disabled={busy || (needsLeaderDecision && !vote.tie_break_option_id && !vote.tie_break_custom_label?.trim())}
+                        onClick={() => void closeVote(vote)}
+                      >
+                        {needsLeaderDecision ? "Confirmar decisão e encerrar" : "Encerrar votação e aplicar resultado"}
+                      </button>
+                    </div>
+                  )}
 
-                  {!open && (
+                  {vote.status !== "open" && (
                     <div
                       className="inline-form"
                       style={{ marginTop: 12 }}

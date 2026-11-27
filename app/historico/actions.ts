@@ -1,3 +1,4 @@
+
 "use server";
 
 import { revalidatePath } from "next/cache";
@@ -312,6 +313,7 @@ export async function deactivateAutomaticPunishment(id: string) {
       .from("punishments")
       .update({
         status: "cancelled",
+        cancellation_reason: "history_voided",
         updated_by: user.id,
         updated_at: new Date().toISOString(),
       })
@@ -336,7 +338,7 @@ export async function deactivateAutomaticPunishment(id: string) {
       error:
         error instanceof Error
           ? error.message
-          : "Não foi possível anular a punição.",
+          : "Não foi possível anular a punição automática.",
     };
   }
 }

@@ -37,7 +37,7 @@ export default async function HistoryPage() {
     supabase
       .from("punishments")
       .select(
-        "id, member_name, applied_on, punishment_label, reason, return_date, source_note, created_at, status"
+        "id, member_name, applied_on, punishment_label, reason, return_date, source_note, created_at, status, cancellation_reason"
       )
       .ilike("punishment_label", "%gancho%")
       .neq("status", "cancelled")
@@ -63,8 +63,13 @@ export default async function HistoryPage() {
     source_order: null as number | null,
     member_name: row.member_name,
     date_text: row.applied_on,
-    notes: null,
-    source_label: "Votação da liderança",
+    notes: row.reason ?? row.source_note ?? null,
+    source_label:
+      row.cancellation_reason === "hook_manually_applied"
+        ? "Acionamento manual da liderança"
+        : row.cancellation_reason === "hook_deactivated"
+          ? "Gancho desativado"
+          : "Votação da liderança",
     punishment_label: row.punishment_label,
     return_date: row.return_date,
     origin: "automatic" as const,
@@ -86,8 +91,9 @@ export default async function HistoryPage() {
           <div>
             <h2>Histórico punitivo</h2>
             <p>
-              Registros antigos preservados e novas punições
-              integradas automaticamente pelas votações.
+              Registros antigos preservados e novas punições integradas
+              automaticamente pelas votações ou por cadastros manuais
+              da liderança.
             </p>
           </div>
 

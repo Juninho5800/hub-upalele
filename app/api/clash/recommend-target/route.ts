@@ -217,13 +217,21 @@ export async function GET(request: Request) {
       }
     }
 
-    // Mantém a mesma função estratégica utilizada pela sincronização automática.
-    const { target, reason } = getTarget(
-      type,
-      player,
-      enemies,
-      bestStarsByEnemy
-    );
+    // Identifica os alvos que o jogador já atacou nesta guerra.
+const alreadyAttackedTags = new Set(
+  (player.attacks ?? []).map((attack) =>
+    normalizeTag(attack.defenderTag)
+  )
+);
+
+// Utiliza os mesmos critérios da sincronização automática.
+const { target, reason } = getTarget(
+  type,
+  player,
+  enemies,
+  bestStarsByEnemy,
+  alreadyAttackedTags
+);
 
     if (!target) {
       return NextResponse.json({

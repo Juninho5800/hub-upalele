@@ -2,7 +2,11 @@
 "use client";
 
 import { useState } from "react";
-import { cancelHook, updateHook } from "@/app/ganchos/actions";
+import {
+  cancelHook,
+  updateHook,
+  createHook,
+} from "@/app/ganchos/actions";
 
 type HookRecord = {
   id: string;
@@ -39,16 +43,37 @@ function originalDate(hook: HookRecord) {
 
 export function HooksManager({ rows, canManage }: Props) {
   const [editing, setEditing] = useState<HookRecord | null>(null);
+  const [creating, setCreating] = useState(false);
+
   const [memberName, setMemberName] = useState("");
   const [punishmentLabel, setPunishmentLabel] = useState("");
   const [durationWars, setDurationWars] = useState("");
   const [reason, setReason] = useState("");
   const [returnDate, setReturnDate] = useState("");
   const [sourceNote, setSourceNote] = useState("");
+
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState("");
 
+  function resetForm() {
+    setEditing(null);
+    setCreating(false);
+    setMemberName("");
+    setPunishmentLabel("");
+    setDurationWars("");
+    setReason("");
+    setReturnDate("");
+    setSourceNote("");
+  }
+
+  function startCreating() {
+    resetForm();
+    setCreating(true);
+    setFeedback("");
+  }
+
   function startEditing(hook: HookRecord) {
+    setCreating(false);
     setEditing(hook);
     setMemberName(hook.member_name);
     setPunishmentLabel(hook.punishment_label);
@@ -59,6 +84,33 @@ export function HooksManager({ rows, canManage }: Props) {
     setReturnDate(hook.return_date ?? "");
     setSourceNote(hook.source_note ?? "");
     setFeedback("");
+  }
+
+  async function saveCreate(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+
+    setBusy(true);
+    setFeedback("");
+
+    const result = await createHook({
+      member_name: memberName,
+      punishment_label: punishmentLabel,
+      duration_wars:
+        durationWars.trim() === "" ? null : Number(durationWars),
+      reason,
+    });
+
+    setBusy(false);
+
+    if (!result.success) {
+      setFeedback(result.error);
+      return;
+    }
+
+    setFeedback("Novo gancho cadastrado com sucesso.");
+    resetForm();
+    window.location.reload();
   }
 
   async function saveEdit(event: React.FormEvent<HTMLFormElement>) {
@@ -72,7 +124,8 @@ export function HooksManager({ rows, canManage }: Props) {
       id: editing.id,
       member_name: memberName,
       punishment_label: punishmentLabel,
-      duration_wars: durationWars.trim() === "" ? null : Number(durationWars),
+      duration_wars:
+        durationWars.trim() === "" ? null : Number(durationWars),
       reason,
       return_date: returnDate,
       source_note: sourceNote,
@@ -85,8 +138,8 @@ export function HooksManager({ rows, canManage }: Props) {
       return;
     }
 
-    setEditing(null);
     setFeedback("Gancho atualizado com sucesso.");
+    resetForm();
     window.location.reload();
   }
 
@@ -123,12 +176,25 @@ export function HooksManager({ rows, canManage }: Props) {
         </p>
       )}
 
-      {editing && (
+      {canManage && !creating && !editing && (
+        <div style={{ marginBottom: 16 }}>
+          <button
+            className="btn primary"
+            type="button"
+            onClick={startCreating}
+            disabled={busy}
+          >
+            + Adicionar gancho
+          </button>
+        </div>
+      )}
+
+      {(creating || editing) && (
         <form
           className="roster-note-form historical-edit-form"
-          onSubmit={saveEdit}
+          onSubmit={creating ? saveCreate : saveEdit}
         >
-          <h3>Editar gancho</h3>
+          <h3>{creating ? "Cadastrar novo gancho" : "Editar gancho"}</h3>
 
           <label className="field-label">Jogador</label>
           <input
@@ -168,35 +234,52 @@ export function HooksManager({ rows, canManage }: Props) {
             onChange={(e) => setReason(e.target.value)}
           />
 
-          <label className="field-label">Data de retorno (somente punições por dias)</label>
-          <input
-            className="field"
-            type="date"
-            value={returnDate}
-            onChange={(e) => setReturnDate(e.target.value)}
-          />
+          {editing && (
+            <>
+              <label className="field-label">
+                Data de retorno (somente punições por dias)
+              </label>
+              <input
+                className="field"
+                type="date"
+                value={returnDate}
+                onChange={(e) => setReturnDate(e.target.value)}
+              />
 
-          <label className="field-label">Nota de origem</label>
-          <textarea
-            className="field"
-            rows={3}
-            maxLength={5000}
-            value={sourceNote}
-            onChange={(e) => setSourceNote(e.target.value)}
-          />
+              <label className="field-label">Nota de origem</label>
+              <textarea
+                className="field"
+                rows={3}
+                maxLength={5000}
+                value={sourceNote}
+                onChange={(e) => setSourceNote(e.target.value)}
+              />
+            </>
+          )}
+
+          {creating && (
+            <p className="muted">
+              A data de aplicação será registrada automaticamente e o
+              retorno será calculado com base em 2 dias corridos por guerra.
+            </p>
+          )}
 
           <div className="roster-note-actions">
             <button className="btn primary" type="submit" disabled={busy}>
-              {busy ? "Salvando..." : "Salvar alterações"}
+              {busy
+                ? "Salvando..."
+                : creating
+                  ? "Cadastrar gancho"
+                  : "Salvar alterações"}
             </button>
 
             <button
               className="btn"
               type="button"
               disabled={busy}
-              onClick={() => setEditing(null)}
+              onClick={resetForm}
             >
-              Cancelar edição
+              Cancelar
             </button>
           </div>
         </form>
@@ -219,49 +302,43 @@ export function HooksManager({ rows, canManage }: Props) {
             </thead>
 
             <tbody>
-              {rows.map((hook) => {
-                return (
-                  <tr key={hook.id}>
+              {rows.map((hook) => (
+                <tr key={hook.id}>
+                  <td>
+                    <b>{hook.member_name}</b>
+                  </td>
+                  <td>{hook.punishment_label}</td>
+                  <td>{hook.reason || "Não informado"}</td>
+                  <td>{originalDate(hook)}</td>
+                  <td>
+                    <b>{formatDate(hook.return_date)}</b>
+                  </td>
+
+                  {canManage && (
                     <td>
-                      <b>{hook.member_name}</b>
+                      <div className="roster-note-actions">
+                        <button
+                          className="btn"
+                          type="button"
+                          disabled={busy || creating || !!editing}
+                          onClick={() => startEditing(hook)}
+                        >
+                          Editar
+                        </button>
+
+                        <button
+                          className="btn"
+                          type="button"
+                          disabled={busy || creating || !!editing}
+                          onClick={() => deactivate(hook)}
+                        >
+                          Desativar
+                        </button>
+                      </div>
                     </td>
-
-                    <td>{hook.punishment_label}</td>
-
-                    <td>{hook.reason || "Não informado"}</td>
-
-                    <td>{originalDate(hook)}</td>
-
-                    <td>
-                      <b>{formatDate(hook.return_date)}</b>
-                    </td>
-
-                    {canManage && (
-                      <td>
-                        <div className="roster-note-actions">
-                          <button
-                            className="btn"
-                            type="button"
-                            disabled={busy}
-                            onClick={() => startEditing(hook)}
-                          >
-                            Editar
-                          </button>
-
-                          <button
-                            className="btn"
-                            type="button"
-                            disabled={busy}
-                            onClick={() => deactivate(hook)}
-                          >
-                            Desativar
-                          </button>
-                        </div>
-                      </td>
-                    )}
-                  </tr>
-                );
-              })}
+                  )}
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
