@@ -153,7 +153,7 @@ export function CwlWarPanel({
   }, [loadOverview]);
 
   async function synchronize() {
-    if (syncing || closing || loading || data?.season?.closed_at) return;
+    if (syncing || closing || loading) return;
 
     const confirmed = window.confirm(
       "Deseja sincronizar os dados da CWL agora?\n\n" +
@@ -342,20 +342,20 @@ export function CwlWarPanel({
               <button
                 type="button"
                 onClick={synchronize}
-                disabled={syncing || closing || loading || Boolean(data?.season?.closed_at)}
+                disabled={syncing || closing || loading}
                 style={{
                   border: "1px solid rgba(255,255,255,0.15)",
                   borderRadius: 10,
                   padding: "13px 19px",
                   background:
-                    syncing || closing || loading || data?.season?.closed_at
+                    syncing || closing || loading
                       ? "#555b68"
                       : "linear-gradient(135deg, #b52e43, #e04b60)",
                   color: "#fff",
                   fontSize: 13,
                   fontWeight: 800,
                   cursor:
-                    syncing || closing || loading || data?.season?.closed_at
+                    syncing || closing || loading
                       ? "not-allowed"
                       : "pointer",
                   boxShadow: "0 6px 18px rgba(190, 45, 65, 0.2)",
@@ -365,7 +365,7 @@ export function CwlWarPanel({
                 {syncing
                   ? "Sincronizando..."
                   : data?.season?.closed_at
-                    ? "CWL encerrada"
+                    ? "↻ Sincronizar próxima CWL"
                     : "↻ Sincronizar CWL"}
               </button>
 
