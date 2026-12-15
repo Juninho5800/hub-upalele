@@ -151,6 +151,27 @@ export async function POST() {
       ? `${group.season.slice(0, 7)}-01`
       : null;
 
+    const { data: existingSeason, error: existingSeasonError } =
+      await supabase
+        .from("cwl_seasons")
+        .select("id,closed_at")
+        .eq("season", group.season)
+        .maybeSingle();
+
+    if (existingSeasonError) throw existingSeasonError;
+
+    if (existingSeason?.closed_at) {
+      return NextResponse.json(
+        {
+          success: false,
+          closed: true,
+          error:
+            "Esta temporada foi encerrada administrativamente. A sincronização está bloqueada.",
+        },
+        { status: 409 }
+      );
+    }
+
     const { data: season, error: seasonError } = await supabase
       .from("cwl_seasons")
       .upsert(
@@ -161,7 +182,7 @@ export async function POST() {
         },
         { onConflict: "season" }
       )
-      .select("id,status")
+      .select("id,status,closed_at")
       .single();
 
     if (seasonError || !season) {

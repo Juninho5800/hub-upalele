@@ -26,6 +26,8 @@ type Overview = {
     league_name: string | null;
     group_number: number | null;
     status: string;
+    closed_at: string | null;
+    closed_by: string | null;
   } | null;
   rounds?: Round[];
   error?: string;
@@ -113,6 +115,7 @@ export function CwlWarPanel({
   const [data, setData] = useState<Overview | null>(null);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
+  const [closing, setClosing] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
@@ -150,7 +153,7 @@ export function CwlWarPanel({
   }, [loadOverview]);
 
   async function synchronize() {
-    if (syncing || loading) return;
+    if (syncing || closing || loading || data?.season?.closed_at) return;
 
     const confirmed = window.confirm(
       "Deseja sincronizar os dados da CWL agora?\n\n" +
@@ -203,6 +206,52 @@ export function CwlWarPanel({
       );
     } finally {
       setSyncing(false);
+    }
+  }
+
+  async function closeSeason() {
+    if (closing || syncing || loading || !data?.season || data.season.closed_at) {
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Deseja encerrar oficialmente a temporada ${data.season.season}?\n\n` +
+        "A sincronização desta temporada será bloqueada. Os dados e históricos já registrados serão preservados.\n\n" +
+        "Esta ação não poderá ser desfeita."
+    );
+
+    if (!confirmed) return;
+
+    setClosing(true);
+    setError("");
+    setMessage("");
+
+    try {
+      const response = await fetch("/api/cwl/close", {
+        method: "POST",
+      });
+
+      const result = await response.json();
+
+      if (!response.ok || !result.success) {
+        throw new Error(
+          result.error || "Não foi possível encerrar a temporada CWL."
+        );
+      }
+
+      setMessage(
+        result.message || "Temporada encerrada administrativamente com sucesso."
+      );
+
+      await loadOverview();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Erro de comunicação ao encerrar a temporada."
+      );
+    } finally {
+      setClosing(false);
     }
   }
 
@@ -282,28 +331,69 @@ export function CwlWarPanel({
           </div>
 
           {canManage && (
-            <button
-              type="button"
-              onClick={synchronize}
-              disabled={syncing || loading}
+            <div
               style={{
-                border: "1px solid rgba(255,255,255,0.15)",
-                borderRadius: 10,
-                padding: "13px 19px",
-                background:
-                  syncing || loading
-                    ? "#555b68"
-                    : "linear-gradient(135deg, #b52e43, #e04b60)",
-                color: "#fff",
-                fontSize: 13,
-                fontWeight: 800,
-                cursor: syncing || loading ? "not-allowed" : "pointer",
-                boxShadow: "0 6px 18px rgba(190, 45, 65, 0.2)",
-                whiteSpace: "nowrap",
+                display: "flex",
+                flexWrap: "wrap",
+                gap: 10,
+                alignItems: "center",
               }}
             >
-              {syncing ? "Sincronizando..." : "↻ Sincronizar CWL"}
-            </button>
+              <button
+                type="button"
+                onClick={synchronize}
+                disabled={syncing || closing || loading || Boolean(data?.season?.closed_at)}
+                style={{
+                  border: "1px solid rgba(255,255,255,0.15)",
+                  borderRadius: 10,
+                  padding: "13px 19px",
+                  background:
+                    syncing || closing || loading || data?.season?.closed_at
+                      ? "#555b68"
+                      : "linear-gradient(135deg, #b52e43, #e04b60)",
+                  color: "#fff",
+                  fontSize: 13,
+                  fontWeight: 800,
+                  cursor:
+                    syncing || closing || loading || data?.season?.closed_at
+                      ? "not-allowed"
+                      : "pointer",
+                  boxShadow: "0 6px 18px rgba(190, 45, 65, 0.2)",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {syncing
+                  ? "Sincronizando..."
+                  : data?.season?.closed_at
+                    ? "CWL encerrada"
+                    : "↻ Sincronizar CWL"}
+              </button>
+
+              {data?.season && !data.season.closed_at && (
+                <button
+                  type="button"
+                  onClick={closeSeason}
+                  disabled={closing || syncing || loading}
+                  style={{
+                    border: "1px solid rgba(248,113,113,0.4)",
+                    borderRadius: 10,
+                    padding: "13px 19px",
+                    background:
+                      closing || syncing || loading
+                        ? "#555b68"
+                        : "rgba(185,28,28,0.18)",
+                    color: "#ffaaaa",
+                    fontSize: 13,
+                    fontWeight: 800,
+                    cursor:
+                      closing || syncing || loading ? "not-allowed" : "pointer",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {closing ? "Encerrando..." : "🔒 Encerrar CWL"}
+                </button>
+              )}
+            </div>
           )}
         </div>
 
@@ -341,7 +431,9 @@ export function CwlWarPanel({
                   fontWeight: 700,
                 }}
               >
-                {statusLabels[seasonStatus] ?? seasonStatus}
+                {data.season.closed_at
+                  ? "Encerrada administrativamente"
+                  : statusLabels[seasonStatus] ?? seasonStatus}
               </span>
             </div>
 

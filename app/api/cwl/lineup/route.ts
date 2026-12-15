@@ -2,8 +2,27 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { normalizeTag } from "@/lib/clash/strategy";
+import { getClanMembers } from "@/lib/clash/raid-api";
 
 export const dynamic = "force-dynamic";
+
+// ======================================================
+// ELENCO ATUAL DO CLÃ
+// ======================================================
+
+async function getCurrentClanMembers() {
+  const clanTag =
+    process.env.CLASH_OF_CLANS_CLAN_TAG ||
+    process.env.CLAN_TAG;
+
+  if (!clanTag) {
+    throw new Error(
+      "Tag do clã não configurada nas variáveis de ambiente."
+    );
+  }
+
+  return getClanMembers(clanTag);
+}
 
 // ======================================================
 // AUTENTICAÇÃO E PERMISSÕES
@@ -136,11 +155,32 @@ export async function GET(request: Request) {
     if (participantsError) throw participantsError;
     if (lineupsError) throw lineupsError;
 
+    // A lista atual do clã é independente da seleção mensal.
+    // Se a API externa falhar, a escalação existente continua acessível.
+    let clanMembers: Awaited<
+      ReturnType<typeof getCurrentClanMembers>
+    > = [];
+
+    let clanMembersError: string | null = null;
+
+    try {
+      clanMembers = await getCurrentClanMembers();
+    } catch (error) {
+      console.error("Erro ao consultar membros atuais do clã:", error);
+
+      clanMembersError =
+        error instanceof Error
+          ? error.message
+          : "Não foi possível consultar os membros atuais do clã.";
+    }
+
     return NextResponse.json({
       success: true,
       round,
       participants: participants ?? [],
       lineups: lineups ?? [],
+      clanMembers: clanMembers ?? [],
+      clanMembersError,
     });
   } catch (error) {
     console.error("Erro ao consultar escalação CWL:", error);
@@ -204,12 +244,13 @@ export async function POST(request: Request) {
       !Array.isArray(starters) ||
       !Array.isArray(reserves) ||
       starters.length !== 15 ||
-      reserves.length !== 5
+      reserves.length < 1 ||
+      reserves.length > 5
     ) {
       return NextResponse.json(
         {
           error:
-            "A escalação precisa conter exatamente 15 titulares e 5 reservas.",
+            "A escalação precisa conter exatamente 15 titulares e de 1 a 5 reservas.",
         },
         { status: 400 }
       );
@@ -244,7 +285,7 @@ export async function POST(request: Request) {
 
     if (
       normalizedTags.some((tag) => !tag) ||
-      new Set(normalizedTags).size !== 20
+      new Set(normalizedTags).size !== allTags.length
     ) {
       return NextResponse.json(
         {
@@ -271,7 +312,73 @@ export async function POST(request: Request) {
       );
     }
 
-    // Busca participantes da temporada.
+    // Impede alterações em temporadas encerradas administrativamente.
+const { data: season, error: seasonError } = await supabase
+  .from("cwl_seasons")
+  .select("id,closed_at")
+  .eq("id", round.season_id)
+  .maybeSingle();
+
+if (seasonError) throw seasonError;
+
+if (!season) {
+  return NextResponse.json(
+    { error: "Temporada CWL não encontrada." },
+    { status: 404 }
+  );
+}
+
+if (season.closed_at) {
+  return NextResponse.json(
+    {
+      error:
+        "Esta temporada foi encerrada administrativamente. Alterações na escalação estão bloqueadas.",
+    },
+    { status: 409 }
+  );
+}
+
+    // Confirma o elenco atual diretamente na API do Clash of Clans.
+    let currentClanMembers;
+
+    try {
+      currentClanMembers = await getCurrentClanMembers();
+    } catch (error) {
+      console.error("Erro ao validar elenco CWL:", error);
+
+      return NextResponse.json(
+        {
+          error:
+            "Não foi possível confirmar o elenco atual do clã. Tente novamente mais tarde.",
+        },
+        { status: 503 }
+      );
+    }
+
+    const clanMemberByTag = new Map(
+      currentClanMembers.map((member) => [
+        normalizeTag(member.tag),
+        member,
+      ])
+    );
+
+    // Impede salvar jogadores que não fazem parte do clã atualmente.
+    const membersNotInClan = normalizedTags.filter(
+      (tag) => !clanMemberByTag.has(tag)
+    );
+
+    if (membersNotInClan.length > 0) {
+      return NextResponse.json(
+        {
+          error:
+            "Existem jogadores selecionados que não pertencem ao elenco atual do clã.",
+          missingTags: membersNotInClan,
+        },
+        { status: 400 }
+      );
+    }
+
+    // Busca participantes já cadastrados na temporada.
     const { data: participants, error: participantsError } =
       await supabase
         .from("cwl_participants")
@@ -287,27 +394,91 @@ export async function POST(request: Request) {
       ])
     );
 
-    const missingTags = normalizedTags.filter(
-      (tag) => !participantByTag.has(tag)
+    // Identifica jogadores atuais do clã que ainda não possuem
+    // registro de participação nesta temporada.
+    const newParticipants = normalizedTags
+      .filter((tag) => !participantByTag.has(tag))
+      .map((tag) => {
+        const member = clanMemberByTag.get(tag)!;
+
+        return {
+          season_id: round.season_id,
+          player_tag: member.tag,
+          player_name: member.name,
+
+          // Não inventa dados históricos ou estatísticas.
+          town_hall_level: null,
+          account_group_key: null,
+          attacks_count: 0,
+          total_stars: 0,
+          average_stars: null,
+          average_destruction: null,
+          selection_score: null,
+          selection_position: null,
+          initial_role: null,
+        };
+      });
+
+    // Cria somente os registros que ainda não existem.
+    // ignoreDuplicates evita sobrescrever dados de participantes existentes.
+    if (newParticipants.length > 0) {
+      const { error: insertError } = await supabase
+        .from("cwl_participants")
+        .upsert(newParticipants, {
+          onConflict: "season_id,player_tag",
+          ignoreDuplicates: true,
+        });
+
+      if (insertError) {
+        console.error(
+          "Erro ao cadastrar novos participantes CWL:",
+          insertError
+        );
+
+        throw insertError;
+      }
+    }
+
+    // Consulta novamente para obter os IDs dos participantes,
+    // incluindo os recém-cadastrados.
+    const { data: updatedParticipants, error: updatedError } =
+      await supabase
+        .from("cwl_participants")
+        .select("id,player_tag,player_name")
+        .eq("season_id", round.season_id);
+
+    if (updatedError) throw updatedError;
+
+    const updatedParticipantByTag = new Map(
+      (updatedParticipants ?? []).map((participant) => [
+        normalizeTag(participant.player_tag),
+        participant,
+      ])
     );
 
-    if (missingTags.length > 0) {
+    const unresolvedTags = normalizedTags.filter(
+      (tag) => !updatedParticipantByTag.has(tag)
+    );
+
+    if (unresolvedTags.length > 0) {
       return NextResponse.json(
         {
           error:
-            "Existem jogadores que não estão cadastrados nesta temporada.",
-          missingTags,
+            "Não foi possível localizar todos os participantes cadastrados.",
+          missingTags: unresolvedTags,
         },
-        { status: 400 }
+        { status: 500 }
       );
     }
 
     const starterIds = starters.map(
-      (tag) => participantByTag.get(normalizeTag(tag))!.id
+      (tag) =>
+        updatedParticipantByTag.get(normalizeTag(tag))!.id
     );
 
     const reserveIds = reserves.map(
-      (tag) => participantByTag.get(normalizeTag(tag))!.id
+      (tag) =>
+        updatedParticipantByTag.get(normalizeTag(tag))!.id
     );
 
     // Salva escalação e auditoria em uma única transação.

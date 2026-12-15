@@ -120,7 +120,8 @@ export async function GET(request: Request) {
       .eq("status", "ended")
       .gte("war_end", startDate)
       .lt("war_end", endDate)
-      .order("war_end", { ascending: true });
+      .order("war_end", { ascending: false })
+      .limit(2);
 
     if (warsError) {
       console.error("Erro ao consultar guerras da seleÃ§Ã£o CWL:", warsError);
@@ -149,7 +150,7 @@ export async function GET(request: Request) {
     const monthlyAttacks: SelectionAttack[] = [];
     const monthlyDefenses: SelectionDefense[] = [];
 
-    for (const war of wars) {
+    for (const war of [...wars].reverse()) {
       const payload = war.raw_payload as WarPayload | null;
 
       const databaseConfirmsEnd =

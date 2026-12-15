@@ -324,11 +324,12 @@ const opponentTag = normalizeTag(entry.opponent.tag);
     
 // Jogadores isentos de ocorrência por desvio de alvo.
 const EXEMPT_PLAYER_TAGS = new Set([
-  "#L82PUQGJL",
-  "#P0CLYPGUJ",
+  "#CRC228R2",
+  "#2C08L2J9Y",
   "#YLLC8C8YU",
   "#LJY90LQG",
   "#G8V9CLC9",
+  "#99J8CCVV",
 ].map(normalizeTag));
 
     // Salva os ataques dos dois lados da guerra.

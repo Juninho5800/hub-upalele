@@ -63,8 +63,8 @@ export async function GET() {
     const { data: seasons, error: seasonError } = await supabase
       .from("cwl_seasons")
       .select(
-        "id,season,league_name,group_number,selection_month,status"
-      )
+  "id,season,league_name,group_number,selection_month,status,closed_at,closed_by"
+)
       .order("created_at", { ascending: false })
       .limit(1);
 

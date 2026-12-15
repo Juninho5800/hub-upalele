@@ -104,6 +104,32 @@ export async function POST(request: Request) {
       );
     }
 
+    // Impede processamento de temporadas encerradas administrativamente.
+const { data: season, error: seasonError } = await auth.supabase
+  .from("cwl_seasons")
+  .select("id,closed_at")
+  .eq("id", round.season_id)
+  .maybeSingle();
+
+if (seasonError) throw seasonError;
+
+if (!season) {
+  return NextResponse.json(
+    { error: "Temporada CWL não encontrada." },
+    { status: 404 }
+  );
+}
+
+if (season.closed_at) {
+  return NextResponse.json(
+    {
+      error:
+        "Esta temporada foi encerrada administrativamente. O processamento está bloqueado.",
+    },
+    { status: 409 }
+  );
+}
+
     if (round.status === "processing") {
       return NextResponse.json(
         { error: "Esta rodada jÃ¡ estÃ¡ em processamento." },

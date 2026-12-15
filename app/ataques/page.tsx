@@ -134,34 +134,81 @@ export default function AttackAssistant() {
 
               {result.recommendation ? (
                 <>
+                  <div
+                    role="alert"
+                    style={{
+                      margin: "18px 0",
+                      padding: "18px",
+                      border: "2px solid #f59e0b",
+                      borderRadius: "12px",
+                      background: "rgba(245, 158, 11, 0.13)",
+                      color: "inherit",
+                    }}
+                  >
+                    <h3
+                      style={{
+                        margin: "0 0 12px",
+                        color: "#fbbf24",
+                        fontSize: "17px",
+                        fontWeight: 900,
+                      }}
+                    >
+                      ⚠️ ATENÇÃO — CONFIRA O ALVO ANTES DE ATACAR
+                    </h3>
+
+                    <p style={{ margin: "0 0 10px" }}>
+                      Se o alvo recomendado estiver sendo atacado
+                      por outro membro, <strong>AGUARDE a
+                      finalização do ataque</strong> antes de
+                      prosseguir.
+                    </p>
+
+                    <p style={{ margin: "0 0 10px" }}>
+                      Não feche a recomendação nem escolha outro
+                      alvo por conta própria enquanto o ataque
+                      estiver em andamento.
+                    </p>
+
+                    <p
+                      style={{
+                        margin: 0,
+                        fontWeight: 800,
+                        color: "#f87171",
+                      }}
+                    >
+                      IMPORTANTE: se você não aguardar a
+                      finalização e atacar outro alvo, será
+                      considerado ERRO DE ESTRATÉGIA, sujeito
+                      às regras de punição do clã.
+                    </p>
+                  </div>
+
                   <p>
                     <strong>Alvo recomendado:</strong>{" "}
                     {result.recommendation.name}
                   </p>
+
                   <p>
                     <strong>Posição inimiga:</strong> #
                     {result.recommendation.position}
                   </p>
+
                   <p>
                     <strong>Centro de Vila:</strong> CV{" "}
                     {result.recommendation.townHallLevel}
                   </p>
+
                   <p>
                     <strong>Tag:</strong>{" "}
                     {result.recommendation.tag}
                   </p>
+
                   {result.reason && <p>{result.reason}</p>}
                 </>
               ) : (
                 <p>
                   {result.message ||
                     "Nenhum alvo recomendado neste momento."}
-                </p>
-              )}
-
-              {result.warning && (
-                <p>
-                  <strong>Atenção:</strong> {result.warning}
                 </p>
               )}
             </div>

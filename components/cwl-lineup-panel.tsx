@@ -32,10 +32,18 @@ type Lineup = {
   status: "active" | "inactive";
 };
 
+type ClanMember = {
+  tag: string;
+  name: string;
+  role: "leader" | "coLeader" | "admin" | "member";
+};
+
 type LineupResponse = {
   round: Round | null;
   participants: Participant[];
   lineups: Lineup[];
+  clanMembers?: ClanMember[];
+  clanMembersError?: string;
   error?: string;
 };
 
@@ -84,6 +92,8 @@ export function CwlLineupPanel({ canManage }: { canManage: boolean }) {
   const [rounds, setRounds] = useState<Round[]>([]);
   const [roundId, setRoundId] = useState("");
   const [participants, setParticipants] = useState<Participant[]>([]);
+  const [clanMembers, setClanMembers] = useState<ClanMember[]>([]);
+  const [clanMembersError, setClanMembersError] = useState("");
   const [starters, setStarters] = useState<string[]>([]);
   const [reserves, setReserves] = useState<string[]>([]);
   const [reason, setReason] = useState("");
@@ -154,6 +164,8 @@ export function CwlLineupPanel({ canManage }: { canManage: boolean }) {
       }
 
       const loadedParticipants = result.participants ?? [];
+      setClanMembers(result.clanMembers ?? []);
+      setClanMembersError(result.clanMembersError ?? "");
       const activeLineups = (result.lineups ?? []).filter(
         (item) => item.status === "active"
       );
@@ -234,20 +246,39 @@ export function CwlLineupPanel({ canManage }: { canManage: boolean }) {
   const availableParticipants = useMemo(() => {
     const term = search.trim().toLocaleLowerCase("pt-BR");
 
-    return participants
-      .filter((player) => !selectedTags.has(player.player_tag))
+    return clanMembers
+      .filter((member) => !selectedTags.has(member.tag))
       .filter(
-        (player) =>
+        (member) =>
           !term ||
-          player.player_name.toLocaleLowerCase("pt-BR").includes(term) ||
-          player.player_tag.toLocaleLowerCase("pt-BR").includes(term)
+          member.name.toLocaleLowerCase("pt-BR").includes(term) ||
+          member.tag.toLocaleLowerCase("pt-BR").includes(term)
       )
+      .map((member) => {
+        const participant = participants.find(
+          (item) => item.player_tag === member.tag
+        );
+
+        return {
+          id: participant?.id ?? member.tag,
+          player_tag: member.tag,
+          player_name: member.name,
+          town_hall_level: participant?.town_hall_level ?? null,
+          selection_position: participant?.selection_position ?? null,
+          initial_role: participant?.initial_role ?? null,
+          attacks_count: participant?.attacks_count ?? null,
+          total_stars: participant?.total_stars ?? null,
+          average_stars: participant?.average_stars ?? null,
+          average_destruction: participant?.average_destruction ?? null,
+          selection_score: participant?.selection_score ?? null,
+        };
+      })
       .sort((a, b) => {
         const aPosition = a.selection_position ?? Number.MAX_SAFE_INTEGER;
         const bPosition = b.selection_position ?? Number.MAX_SAFE_INTEGER;
         return aPosition - bPosition;
       });
-  }, [participants, search, selectedTags]);
+  }, [clanMembers, participants, search, selectedTags]);
 
   const currentRound = rounds.find((round) => round.id === roundId);
 
@@ -278,12 +309,12 @@ export function CwlLineupPanel({ canManage }: { canManage: boolean }) {
       return;
     }
 
-    if (starters.length !== 15 || reserves.length !== 5) {
-      setError("Complete os 15 titulares e as 5 reservas antes de salvar.");
+    if (starters.length !== 15 || reserves.length < 1 || reserves.length > 5) {
+      setError("A escalação precisa ter 15 titulares e de 1 a 5 reservas.");
       return;
     }
 
-    if (new Set([...starters, ...reserves]).size !== 20) {
+    if (new Set([...starters, ...reserves]).size !== starters.length + reserves.length) {
       setError("Um jogador não pode ocupar duas posições.");
       return;
     }
@@ -327,11 +358,23 @@ export function CwlLineupPanel({ canManage }: { canManage: boolean }) {
   }
 
   function getPlayer(tag: string) {
-    return participants.find((player) => player.player_tag === tag);
+    const participant = participants.find((player) => player.player_tag === tag);
+    if (participant) return participant;
+
+    const member = clanMembers.find((player) => player.tag === tag);
+    if (!member) return undefined;
+
+    return {
+      player_name: member.name,
+      town_hall_level: null,
+    };
   }
 
-  const lineupComplete = starters.length === 15 && reserves.length === 5;
-  const availableCount = participants.length - selectedTags.size;
+  const lineupComplete =
+    starters.length === 15 && reserves.length >= 1 && reserves.length <= 5;
+  const availableCount = clanMembers.filter(
+    (member) => !selectedTags.has(member.tag)
+  ).length;
 
   function renderPlayerCard(tag: string, index: number, role: "starter" | "reserve") {
     const player = getPlayer(tag);
@@ -557,7 +600,7 @@ export function CwlLineupPanel({ canManage }: { canManage: boolean }) {
         </h2>
 
         <p style={{ color: "#b8c0ce", fontSize: 13, margin: 0 }}>
-          Monte o elenco de cada rodada: 15 titulares e 5 reservas.
+          Monte o elenco de cada rodada: 15 titulares e de 1 a 5 reservas.
         </p>
       </section>
 
@@ -707,11 +750,11 @@ export function CwlLineupPanel({ canManage }: { canManage: boolean }) {
             </div>
           </section>
 
-          {participants.length === 0 ? (
+          {participants.length === 0 && clanMembers.length === 0 ? (
             <section style={panelStyle}>
               <p style={{ color: "var(--muted, #a4adbd)", fontSize: 13, margin: 0 }}>
-                Ainda não há participantes cadastrados nesta temporada.
-                Verifique a sincronização da CWL.
+                {clanMembersError ||
+                  "Não foi possível carregar os jogadores do clã. Verifique a conexão com a API do Clash of Clans."}
               </p>
             </section>
           ) : (
@@ -828,8 +871,8 @@ export function CwlLineupPanel({ canManage }: { canManage: boolean }) {
                       }}
                     >
                       {canManage
-                        ? "Adicione participantes à equipe da rodada."
-                        : "Consulte os participantes que ainda não estão escalados."}
+                        ? "Escolha entre todos os membros atuais do clã, independentemente da seleção mensal."
+                        : "Consulte os membros atuais do clã que ainda não estão escalados."}
                     </p>
                   </div>
 
@@ -846,6 +889,11 @@ export function CwlLineupPanel({ canManage }: { canManage: boolean }) {
                   >
                     {availableCount} DISPONÍVEIS
                   </span>
+                  {clanMembersError && (
+                    <span style={{ color: "#e7c46d", fontSize: 10 }}>
+                      Lista do clã indisponível: {clanMembersError}
+                    </span>
+                  )}
                 </div>
 
                 <input
@@ -1060,7 +1108,11 @@ export function CwlLineupPanel({ canManage }: { canManage: boolean }) {
                     }}
                   >
                     Faltam {15 - starters.length} titulares e{" "}
-                    {5 - reserves.length} reservas para completar a escalação.
+                    {reserves.length === 0
+                      ? "Adicione pelo menos uma reserva para completar a escalação."
+                      : reserves.length > 5
+                        ? "Remova reservas até ficar com no máximo cinco."
+                        : `Reservas: ${reserves.length}/5.`}
                   </p>
                 )}
               </section>

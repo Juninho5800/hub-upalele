@@ -185,8 +185,8 @@ export function CwlRotationPanel({
       return;
     }
 
-    if (reserves.length !== 5 || !nextReserve) {
-      setError("A rodada precisa ter cinco reservas ativas.");
+    if (reserves.length < 1 || reserves.length > 5 || !nextReserve) {
+      setError("A rodada precisa ter de 1 a 5 reservas ativas.");
       return;
     }
 
@@ -212,7 +212,7 @@ export function CwlRotationPanel({
     setSaving(true);
 
     try {
-      const response = await fetch("/api/cwl/rotation", {
+      const response = await fetch("/api/cwl/Rotation", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -517,7 +517,7 @@ export function CwlRotationPanel({
                 </div>
               ) : (
                 <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4 text-sm text-gray-400">
-                  Não há reservas ativas suficientes nesta rodada.
+                  Não há reservas ativas nesta rodada. É necessário pelo menos uma reserva para realizar substituições.
                 </div>
               )}
 
@@ -611,7 +611,7 @@ export function CwlRotationPanel({
                   </div>
 
                   <div className="space-y-4 p-4 sm:p-5">
-                    {reserves.length === 5 ? (
+                    {reserves.length >= 1 && reserves.length <= 5 ? (
                       <>
                         <div>
                           <label
@@ -732,7 +732,7 @@ export function CwlRotationPanel({
                           Fila incompleta
                         </p>
                         <p className="mt-1 text-sm text-gray-400">
-                          É necessário ter cinco reservas ativas para realizar
+                          É necessário ter entre 1 e 5 reservas ativas para realizar
                           uma substituição. Atualmente existem {reserves.length}.
                         </p>
                       </div>
