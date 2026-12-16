@@ -305,25 +305,59 @@ export function VotingContent({
     await load();
   }
 
-  async function closeVote(vote: FullVote) {
-    if (role !== "leader") return;
+  async function cancelVote(vote: FullVote) {
+    if (!isLeadership || vote.status !== "open") return;
+
+    const confirmed = window.confirm(
+      `Anular a ocorrência "${vote.title}"? A votação será cancelada, sem gerar gancho ou registro no histórico de punições.`
+    );
+    if (!confirmed) return;
 
     setBusy(true);
     setError("");
     setNotice("");
 
-    const expired = new Date(vote.deadline) <= new Date();
-    const allCoLeadersVoted =
-      coLeaders.length > 0 &&
-      coLeaders.every((p) =>
-        vote.ballots.some((b) => b.voter_id === p.id)
-      );
+    if (vote.occurrence_id) {
+      const { error: occurrenceError } = await supabase
+        .from("war_occurrences")
+        .update({
+          status: "dismissed",
+          resolution: "Ocorrência anulada pela liderança. Nenhuma punição aplicada.",
+          resolved_by: userId,
+          resolved_at: new Date().toISOString(),
+        })
+        .eq("id", vote.occurrence_id);
 
-    if (!allCoLeadersVoted && !expired) {
-      setError("A votação só pode ser concluída quando todos os colíderes votarem ou quando o prazo terminar.");
-      setBusy(false);
-      return;
+      if (occurrenceError) {
+        setError(`Não foi possível anular a ocorrência: ${occurrenceError.message}`);
+        setBusy(false);
+        await load();
+        return;
+      }
     }
+
+    const { error: cancelError } = await supabase
+      .from("leadership_votes")
+      .update({ status: "cancelled", decided_at: new Date().toISOString() })
+      .eq("id", vote.id)
+      .eq("status", "open");
+
+    if (cancelError) {
+      setError(`A ocorrência foi marcada como anulada, mas a votação não pôde ser cancelada: ${cancelError.message}`);
+    } else {
+      setNotice("Ocorrência anulada. Nenhum gancho ou registro de punição foi criado.");
+    }
+
+    setBusy(false);
+    await load();
+  }
+
+  async function closeVote(vote: FullVote) {
+    if (!isLeadership) return;
+
+    setBusy(true);
+    setError("");
+    setNotice("");
 
     const max = maxVotes(vote);
     const winners = vote.options.filter(
@@ -503,17 +537,7 @@ export function VotingContent({
     optionId: string | null,
     customLabel?: string
   ) {
-    if (role !== "leader") return;
-
-    const expired = new Date(vote.deadline) <= new Date();
-    const allCoLeadersVoted =
-      coLeaders.length > 0 &&
-      coLeaders.every((p) => vote.ballots.some((b) => b.voter_id === p.id));
-
-    if (!allCoLeadersVoted && !expired) {
-      setError("O líder só pode decidir depois que todos os colíderes votarem ou o prazo terminar.");
-      return;
-    }
+    if (!isLeadership) return;
 
     if (!optionId && !customLabel?.trim()) {
       setError("Informe a punição personalizada.");
@@ -637,7 +661,8 @@ export function VotingContent({
     "Membro da liderança";
 
   const coLeaders = profiles.filter((p) => p.role === "co_leader");
-  const leadersCount = coLeaders.length;
+  const isLeadership = role === "leader" || role === "co_leader";
+  const leadersCount = profiles.filter((p) => ["leader", "co_leader"].includes(p.role)).length;
 
   const eligibleBallots = (vote: FullVote) =>
     vote.ballots.filter((ballot) =>
@@ -671,10 +696,10 @@ export function VotingContent({
         <span className="badge gold">👑 ACESSO RESTRITO</span>
         <h2>Votações da liderança</h2>
         <p>
-          Crie votações de punição e acompanhe os votos dos colíderes. O líder toma a decisão final em caso de empate ou ausência de votos.
+          Crie votações de punição e acompanhe os votos da liderança. Líder e colíderes podem encerrar ou anular uma votação.
         </p>
         <p className="muted">
-          Colíderes ativos registram um voto cada. O líder não vota: decide em caso de empate ou quando não houver votos, após todos votarem ou o prazo terminar.
+          Cada colíder ativo registra um voto. Em caso de empate ou ausência de votos, qualquer integrante da liderança pode definir o desempate antes de encerrar.
         </p>
       </section>
 
@@ -907,12 +932,6 @@ export function VotingContent({
 
               const max = maxVotes(vote);
 
-              const allVoted =
-                coLeaders.length > 0 &&
-                coLeaders.every((p) =>
-                  vote.ballots.some((b) => b.voter_id === p.id)
-                );
-              const decisionReady = allVoted || expired;
               const noVotes = max === 0;
 
               const tied =
@@ -1075,12 +1094,12 @@ export function VotingContent({
                     </p>
                   )}
 
-                  {vote.status === "open" && role === "leader" && decisionReady && (
+                  {vote.status === "open" && isLeadership && (
                     <div className="inline-form" style={{ marginTop: 12 }}>
                       {needsLeaderDecision && (
                         <>
                           <span className="muted" style={{ alignSelf: "center" }}>
-                            {noVotes ? "Nenhum voto registrado: decisão do líder" : "Empate: decisão do líder"}
+                            {noVotes ? "Nenhum voto registrado: decisão da liderança" : "Empate: decisão da liderança"}
                           </span>
 
                           {vote.options
@@ -1101,7 +1120,7 @@ export function VotingContent({
                               className="field"
                               value={customTieBreak}
                               onChange={(e) => setCustomTieBreak(e.target.value)}
-                              placeholder="Outra decisão (ex.: gancho de 10 guerras)"
+                              placeholder="Outra decisão da liderança (ex.: gancho de 10 guerras)"
                               maxLength={160}
                               style={{ flex: "1 1 260px" }}
                             />
@@ -1110,18 +1129,18 @@ export function VotingContent({
                               disabled={busy || !customTieBreak.trim()}
                               onClick={() => void tieBreak(vote, null, customTieBreak)}
                             >
-                              Definir punição personalizada
+                              Registrar decisão personalizada
                             </button>
                           </div>
 
                           {vote.tie_break_custom_label && (
                             <p className="success" style={{ width: "100%" }}>
-                              Decisão personalizada registrada: {vote.tie_break_custom_label}
+                              Decisão personalizada registrada pela liderança: {vote.tie_break_custom_label}
                             </p>
                           )}
                           {vote.tie_break_option_id && (
                             <p className="success" style={{ width: "100%" }}>
-                              Opção escolhida pelo líder: {vote.options.find((o) => o.id === vote.tie_break_option_id)?.label}
+                              Opção escolhida pela liderança: {vote.options.find((o) => o.id === vote.tie_break_option_id)?.label}
                             </p>
                           )}
                         </>
@@ -1133,6 +1152,14 @@ export function VotingContent({
                         onClick={() => void closeVote(vote)}
                       >
                         {needsLeaderDecision ? "Confirmar decisão e encerrar" : "Encerrar votação e aplicar resultado"}
+                      </button>
+                      <button
+                        className="btn"
+                        disabled={busy}
+                        onClick={() => void cancelVote(vote)}
+                        style={{ borderColor: "#dc6464", color: "#ff8585" }}
+                      >
+                        Anular ocorrência
                       </button>
                     </div>
                   )}
