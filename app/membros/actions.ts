@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 
 const allowedTypes = [
   "newcomer",
+  "off_map",
   "multiple_accounts",
   "temporary_inactivity",
   "general",

@@ -31,6 +31,7 @@ const roleLabels: Record<string, string> = {
 
 const noteLabels: Record<string, string> = {
   newcomer: "Novato para próxima guerra",
+  off_map: "Fora do mapa / completar última guerra",
   multiple_accounts: "Múltiplas contas",
   temporary_inactivity: "Inatividade temporária",
   general: "Observação geral",

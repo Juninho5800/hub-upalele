@@ -10,6 +10,7 @@ import {
 
 type NoteType =
   | "newcomer"
+  | "off_map"
   | "multiple_accounts"
   | "temporary_inactivity"
   | "general";
@@ -27,12 +28,13 @@ type Props = {
   canManage: boolean;
 };
 
-const noteLabels: Record<string, string> = {
-  newcomer: "Novato para próxima guerra",
-  multiple_accounts: "Múltiplas contas",
-  temporary_inactivity: "Inatividade temporária",
-  general: "Observação geral",
-};
+const categories: { value: NoteType; label: string }[] = [
+  { value: "newcomer", label: "Novatos para a próxima guerra" },
+  { value: "off_map", label: "Fora do mapa / completar última guerra" },
+  { value: "multiple_accounts", label: "Múltiplas contas" },
+  { value: "temporary_inactivity", label: "Inatividade temporária" },
+  { value: "general", label: "Observação geral" },
+];
 
 export function RosterNotesManager({
   notes,
@@ -116,7 +118,9 @@ export function RosterNotesManager({
       <div className="section-head">
         <div>
           <h2>Observações operacionais</h2>
-          <p>Registros internos dos membros mantidos no Supabase.</p>
+          <p>
+            Registros internos dos membros organizados por categoria.
+          </p>
         </div>
         {canManage && <span className="badge">Gerenciar</span>}
       </div>
@@ -147,10 +151,11 @@ export function RosterNotesManager({
             onChange={(e) => setNoteType(e.target.value as NoteType)}
             required
           >
-            <option value="newcomer">Novato para próxima guerra</option>
-            <option value="multiple_accounts">Múltiplas contas</option>
-            <option value="temporary_inactivity">Inatividade temporária</option>
-            <option value="general">Observação geral</option>
+            {categories.map((category) => (
+              <option key={category.value} value={category.value}>
+                {category.label}
+              </option>
+            ))}
           </select>
 
           <label htmlFor="note-details">Detalhes</label>
@@ -181,48 +186,75 @@ export function RosterNotesManager({
         </form>
       )}
 
-      {message && <p className="muted" role="status">{message}</p>}
+      {message && (
+        <p className="muted" role="status">
+          {message}
+        </p>
+      )}
 
-      {!notes.length ? (
-        <p className="muted">Nenhuma observação operacional cadastrada.</p>
-      ) : (
-        <div className="list">
-          {notes.map((note) => (
-            <div className="item" key={note.id}>
-              <div className="avatar">
-                {note.member_name.slice(0, 2).toUpperCase()}
+      <div style={{ display: "grid", gap: 20, marginTop: 20 }}>
+        {categories.map((category) => {
+          const categoryNotes = notes.filter(
+            (note) => note.note_type === category.value
+          );
+
+          return (
+            <section key={category.value}>
+              <div
+                className="section-head"
+                style={{
+                  borderBottom: "1px solid var(--border)",
+                  paddingBottom: 10,
+                  marginBottom: 12,
+                }}
+              >
+                <h3>{category.label}</h3>
+                <span className="badge">{categoryNotes.length}</span>
               </div>
 
-              <div className="item-main">
-                <b>{note.member_name}</b>
-                <small>
-                  {noteLabels[note.note_type] ?? note.note_type}
-                  {note.details ? ` · ${note.details}` : ""}
-                </small>
-              </div>
+              {categoryNotes.length === 0 ? (
+                <p className="muted">
+                  Nenhum jogador nesta categoria.
+                </p>
+              ) : (
+                <div className="list">
+                  {categoryNotes.map((note) => (
+                    <div className="item" key={note.id}>
+                      <div className="avatar">
+                        {note.member_name.slice(0, 2).toUpperCase()}
+                      </div>
 
-              {canManage && (
-                <div className="roster-note-actions">
-                  <button
-                    type="button"
-                    onClick={() => startEditing(note)}
-                    disabled={isPending}
-                  >
-                    Editar
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDeactivate(note)}
-                    disabled={isPending}
-                  >
-                    Desativar
-                  </button>
+                      <div className="item-main">
+                        <b>{note.member_name}</b>
+                        {note.details && <small>{note.details}</small>}
+                      </div>
+
+                      {canManage && (
+                        <div className="roster-note-actions">
+                          <button
+                            type="button"
+                            onClick={() => startEditing(note)}
+                            disabled={isPending}
+                          >
+                            Editar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeactivate(note)}
+                            disabled={isPending}
+                          >
+                            Desativar
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
                 </div>
               )}
-            </div>
-          ))}
-        </div>
-      )}
+            </section>
+          );
+        })}
+      </div>
     </section>
   );
 }
