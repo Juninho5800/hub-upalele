@@ -1,6 +1,8 @@
 
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { normalizeTag } from "@/lib/clash/strategy";
 import { AppShell } from "@/components/app-shell";
 import { RosterNotesManager } from "@/components/roster-notes-manager";
 
@@ -22,19 +24,26 @@ type ClanMembersResponse = {
   message?: string;
 };
 
+function mapClashRole(role?: string) {
+  switch (role) {
+    case "leader":
+      return "leader";
+    case "coLeader":
+      return "co_leader";
+    case "admin":
+      return "elder";
+    case "member":
+      return "member";
+    default:
+      return null;
+  }
+}
+
 const roleLabels: Record<string, string> = {
   leader: "Líder",
   coLeader: "Colíder",
   admin: "Ancião",
   member: "Membro",
-};
-
-const noteLabels: Record<string, string> = {
-  newcomer: "Novato para próxima guerra",
-  off_map: "Fora do mapa / completar última guerra",
-  multiple_accounts: "Múltiplas contas",
-  temporary_inactivity: "Inatividade temporária",
-  general: "Observação geral",
 };
 
 export default async function MembersPage() {
@@ -46,52 +55,48 @@ export default async function MembersPage() {
 
   if (!user) redirect("/login");
 
-  const { data: profile } = await supabase
+  let { data: profile, error: profileError } = await supabase
     .from("profiles")
     .select("in_game_name, role, is_active")
     .eq("id", user.id)
     .maybeSingle();
 
-  if (!profile?.is_active) redirect("/login");
+  if (profileError || !profile?.is_active) redirect("/login");
 
   const token = process.env.CLASH_OF_CLANS_API_TOKEN;
   const clanTag = process.env.CLASH_OF_CLANS_CLAN_TAG;
 
   let members: ClanMember[] = [];
   let apiError = "";
+  let syncError = "";
 
   if (!token || !clanTag) {
     apiError =
       "A integração com o Clash of Clans não está configurada no servidor.";
   } else {
     try {
-   const normalizedTag = clanTag.trim().replace(/^#/, "");
-const encodedTag = encodeURIComponent(`#${normalizedTag}`);
+      const normalizedClanTag = clanTag.trim().replace(/^#/, "");
+      const encodedTag = encodeURIComponent(`#${normalizedClanTag}`);
 
-const response = await fetch(
-  `https://cocproxy.royaleapi.dev/v1/clans/${encodedTag}`,
-  {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: "application/json",
-    },
-    cache: "no-store",
-  }
-);
+      const response = await fetch(
+        `https://cocproxy.royaleapi.dev/v1/clans/${encodedTag}`,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: "application/json",
+          },
+          cache: "no-store",
+        }
+      );
 
       if (!response.ok) {
-        console.error(
-          "Erro ao consultar membros do Clash of Clans:",
-          response.status
-        );
-
         const details = await response.text();
 
-console.error(
-  "Erro ao consultar membros do Clash of Clans:",
-  response.status,
-  details
-);
+        console.error(
+          "Erro ao consultar membros do Clash of Clans:",
+          response.status,
+          details
+        );
 
         apiError =
           response.status === 403
@@ -101,36 +106,149 @@ console.error(
         const result =
           (await response.json()) as ClanMembersResponse;
 
-        members = result.memberList ?? [];
+        const receivedMembers = result.memberList;
+
+        if (!Array.isArray(receivedMembers)) {
+          throw new Error("A API não retornou uma lista válida de membros.");
+        }
+
+        members = receivedMembers;
+
         members.sort(
           (a, b) =>
             (a.clanRank ?? Number.MAX_SAFE_INTEGER) -
             (b.clanRank ?? Number.MAX_SAFE_INTEGER)
         );
+
+        // Sincronização dos cargos oficiais com os perfis do HUB.
+        if (members.length > 0) {
+          const uniqueTags = new Set(
+            members.map((member) => normalizeTag(member.tag))
+          );
+
+          const validMembers = members.every(
+            (member) =>
+              Boolean(normalizeTag(member.tag)) &&
+              Boolean(member.name) &&
+              Boolean(mapClashRole(member.role))
+          );
+
+          if (
+            !validMembers ||
+            uniqueTags.size !== members.length
+          ) {
+            throw new Error(
+              "Lista de membros inválida. Sincronização cancelada."
+            );
+          }
+
+          try {
+            const admin = createAdminClient();
+
+            const { data: linkedProfiles, error: profilesError } =
+              await admin
+                .from("profiles")
+                .select("id, player_tag, role")
+                .not("player_tag", "is", null);
+
+            if (profilesError) throw profilesError;
+
+            const membersByTag = new Map(
+              members.map((member) => [
+                normalizeTag(member.tag),
+                member,
+              ])
+            );
+
+            for (const linkedProfile of linkedProfiles ?? []) {
+              const member = membersByTag.get(
+                normalizeTag(linkedProfile.player_tag ?? "")
+              );
+
+              if (!member) continue;
+
+              const newRole = mapClashRole(member.role);
+
+              if (!newRole || linkedProfile.role === newRole) {
+                continue;
+              }
+
+              const { error: updateError } = await admin
+                .from("profiles")
+                .update({
+                  role: newRole,
+                  in_game_name: member.name,
+                })
+                .eq("id", linkedProfile.id);
+
+              if (updateError) throw updateError;
+
+              console.log(
+                "[CLASH ROLE SYNC] Perfil atualizado:",
+                linkedProfile.player_tag,
+                linkedProfile.role,
+                "->",
+                newRole
+              );
+            }
+
+            // Atualiza o perfil da sessão para refletir o novo cargo.
+            const { data: updatedProfile, error: updatedProfileError } =
+              await supabase
+                .from("profiles")
+                .select("in_game_name, role, is_active")
+                .eq("id", user.id)
+                .maybeSingle();
+
+            if (updatedProfileError) {
+              throw updatedProfileError;
+            }
+
+            if (updatedProfile) {
+              profile = updatedProfile;
+            }
+          } catch (error) {
+            console.error(
+              "[CLASH ROLE SYNC] Falha ao sincronizar cargos:",
+              error
+            );
+
+            syncError =
+              "Os membros foram carregados, mas não foi possível sincronizar os cargos do HUB.";
+          }
+        }
       }
-    } catch {
+    } catch (error) {
+      console.error(
+        "Erro durante a consulta dos membros:",
+        error
+      );
+
       apiError =
-        "Falha de conexão ao consultar os membros do Clash of Clans.";
+        "Falha ao consultar ou validar os membros do Clash of Clans.";
     }
   }
 
-  const { data: notes, error: notesError } = await supabase
-  .from("roster_notes")
-  .select("id, member_name, note_type, details, is_active")
-  .eq("is_active", true)
-  .order("note_type");
-const canManageNotes = [
-  "leader",
-  "co_leader",
-  "coLeader",
-].includes(profile.role ?? "");
+  // Se o perfil foi desativado, não mantém acesso à página.
+  if (!profile?.is_active) redirect("/login");
 
-const playerNames = Array.from(
-  new Set([
-    ...members.map((member) => member.name),
-    ...(notes ?? []).map((note) => note.member_name),
-  ])
-).sort((a, b) => a.localeCompare(b, "pt-BR"));
+  const { data: notes, error: notesError } = await supabase
+    .from("roster_notes")
+    .select("id, member_name, note_type, details, is_active")
+    .eq("is_active", true)
+    .order("note_type");
+
+  const canManageNotes = [
+    "leader",
+    "co_leader",
+  ].includes(profile.role ?? "");
+
+  const playerNames = Array.from(
+    new Set([
+      ...members.map((member) => member.name),
+      ...(notes ?? []).map((note) => note.member_name),
+    ])
+  ).sort((a, b) => a.localeCompare(b, "pt-BR"));
 
   return (
     <AppShell
@@ -147,6 +265,7 @@ const playerNames = Array.from(
               do Clash of Clans.
             </p>
           </div>
+
           <span className="badge">
             {members.length} jogadores
           </span>
@@ -162,24 +281,34 @@ const playerNames = Array.from(
           <>
             <div className="member-summary">
               <div>
-                <span className="stat-label">Membros encontrados</span>
+                <span className="stat-label">
+                  Membros encontrados
+                </span>
                 <strong>{members.length}</strong>
               </div>
+
               <div>
                 <span className="stat-label">Liderança</span>
                 <strong>
                   {members.filter(
-                    (m) =>
-                      m.role === "leader" ||
-                      m.role === "coLeader"
+                    (member) =>
+                      member.role === "leader" ||
+                      member.role === "coLeader"
                   ).length}
                 </strong>
               </div>
+
               <div>
-                <span className="stat-label">Troféus totais</span>
+                <span className="stat-label">
+                  Troféus totais
+                </span>
                 <strong>
                   {members
-                    .reduce((sum, m) => sum + (m.trophies ?? 0), 0)
+                    .reduce(
+                      (sum, member) =>
+                        sum + (member.trophies ?? 0),
+                      0
+                    )
                     .toLocaleString("pt-BR")}
                 </strong>
               </div>
@@ -197,23 +326,29 @@ const playerNames = Array.from(
                     <th>Troféus</th>
                   </tr>
                 </thead>
+
                 <tbody>
                   {members.map((member, index) => (
                     <tr key={member.tag}>
                       <td>{member.clanRank ?? index + 1}</td>
+
                       <td>
                         <strong>{member.name}</strong>
                       </td>
+
                       <td>
                         <code>{member.tag}</code>
                       </td>
+
                       <td>
                         <span className="badge">
                           {roleLabels[member.role ?? "member"] ??
                             "Membro"}
                         </span>
                       </td>
+
                       <td>{member.expLevel ?? "—"}</td>
+
                       <td>
                         {(member.trophies ?? 0).toLocaleString(
                           "pt-BR"
@@ -226,9 +361,15 @@ const playerNames = Array.from(
             </div>
           </>
         )}
+
+        {syncError && (
+          <p className="error" style={{ marginTop: 12 }}>
+            {syncError}
+          </p>
+        )}
       </section>
 
-            {notesError ? (
+      {notesError ? (
         <section className="card" style={{ marginTop: 16 }}>
           <p className="error">
             Não foi possível carregar as observações:{" "}
@@ -243,6 +384,5 @@ const playerNames = Array.from(
         />
       )}
     </AppShell>
-
   );
 }
