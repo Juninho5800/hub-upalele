@@ -120,8 +120,7 @@ export async function GET(request: Request) {
       .eq("status", "ended")
       .gte("war_end", startDate)
       .lt("war_end", endDate)
-      .order("war_end", { ascending: false })
-      .limit(2);
+      .order("war_end", { ascending: false });
 
     if (warsError) {
       console.error("Erro ao consultar guerras da seleÃ§Ã£o CWL:", warsError);

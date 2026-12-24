@@ -55,7 +55,7 @@ export type SelectionResult = {
   minimumValidAttacks: number;
 };
 
-const MINIMUM_VALID_ATTACKS = 5;
+const MINIMUM_VALID_ATTACKS = 2;
 
 function normalizePlayerTag(tag: string): string {
   return tag.trim().replace(/^#/, "").toUpperCase();
